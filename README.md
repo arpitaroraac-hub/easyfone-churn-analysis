@@ -1,192 +1,217 @@
-# Easyfone Telecom — Customer Churn Analysis
+# Easyfone Telecom: Customer Churn Analysis
 
-**End-to-end analysis of why a telecom's customers leave — built in SQL, validated in Excel, and presented in Power BI.**
+Why are a telecom's customers leaving, and what can the company do about it? I worked through that question in SQL, checked my numbers in Excel, and built a Power BI dashboard to present what I found.
 
-> *Q2 2022 · 7,043 customers · 28.37% churn.* This project takes a raw telecom customer table from messy import all the way to a one-screen executive dashboard and a prioritised set of retention recommendations.
+**Q2 2022 | 7,043 customers | 28.37% churn**
 
-*"Easyfone" is a fictional stand-in name for the anonymised telecom in the [Maven Analytics Telecom Customer Churn](https://www.kaggle.com/datasets/shilongzhuang/telecom-customer-churn-by-maven-analytics) dataset, used throughout for a consistent business narrative.*
+I spent two years as a business consultant at Telstra, working with small-business customers, so I've seen from the customer-facing side why people stay with a telecom or leave. This project let me look at the same question through the data.
 
----
+The data is the [Maven Analytics Telecom Customer Churn](https://www.kaggle.com/datasets/shilongzhuang/telecom-customer-churn-by-maven-analytics) dataset from Kaggle. The company in it isn't named, so I called it "Easyfone" to make the write-up easier to follow.
 
-## TL;DR — Key Findings
-
-| # | Finding | Number |
-|---|---------|--------|
-| 1 | **Overall churn** in the quarter | **28.37%** (1,869 of 6,589 customers at risk) |
-| 2 | **Contract is the single biggest lever** — month-to-month vs two-year | **51.69%** vs **2.58%** churn (~20×) |
-| 3 | Contract beats tenure even after controlling for it | Month-to-month churns **30%** even after 4+ years |
-| 4 | **Support services make customers "sticky"** | **63.5%** churn with 0 add-ons → **5.3%** with 4 |
-| 5 | The premium product churns most | **Fiber Optic 42.1%** vs DSL 19.97% |
-| 6 | Why they leave | **45% to a competitor**; ~12% over support attitude (the controllable one) |
-
-**The headline:** Easyfone's core retention problem is the **high-paying, fiber, month-to-month customer with no add-on services**. Two of the strongest levers — contract length and service bundling — are things the business can actually act on.
+![Power BI churn dashboard](images/powerbi_dashboard.png)
 
 ---
 
-## Business Question
+## Key findings
 
-Churn = customers who left by the end of a measured period (here, **Q2 2022, Apr–Jun**).
+| Finding | Number |
+|---|---|
+| Monthly revenue lost to churn | about $137,000 (what the customers who left were paying each month) |
+| Overall churn in the quarter | 28.37% (1,869 of 6,589 customers) |
+| Month-to-month vs two-year contracts | 51.69% vs 2.58% churn |
+| Month-to-month customers who've stayed 4+ years | still 30% churn |
+| Internet customers with 0 support add-ons vs all 4 | 63.5% vs 5.3% churn |
+| Fiber optic (the premium product) | 42.13% churn, about double DSL |
+| Churned customers who left for a competitor | 45% |
 
-Only customers who were *already* customers at the start of the quarter are counted. New joiners are excluded — they couldn't have churned yet, and including them would make the company look healthier than it is. That gives:
-
-> **Churn rate = 1,869 churned ÷ 6,589 at-risk = 28.37%** — about 28 of every 100 starting customers left by quarter-end.
-
-The goal: find **who** is leaving, **why**, and **what Easyfone can do about it**.
-
----
-
-## The Data
-
-- **Source:** Maven Analytics Telecom Customer Churn (Kaggle) — 7,043 customers, 38 columns.
-- **Grain:** one row per customer, with demographics, services subscribed, account/contract details, billing, and (for churned customers) a stated churn reason.
-- **Files:** `data/telecom_customer_churn.csv` (raw), `data/telecom_data_dictionary.csv`, `data/telecom_zipcode_population.csv`.
+In short, the customers Easyfone loses most are on month-to-month contracts, often on fiber, often paying more than average, and usually without any support add-ons. Two of those things (contract length and add-ons) are things the company can actually change.
 
 ---
 
-## Tools & Approach
+## How I measured churn
 
-| Stage | Tool | Why |
-|-------|------|-----|
-| **Clean & analyse** | MySQL | Load, clean, normalise, and run the core analysis with JOINs, subqueries, and window functions |
-| **Cross-check** | Excel | Independently validate the headline numbers against the *untouched* source CSV — the **workbench** |
-| **Present** | Power BI | Turn the validated findings into a one-screen stakeholder dashboard — the **stage** |
+Churn here means customers who left during Q2 2022 (April to June). I only counted people who were already customers at the start of the quarter. The 454 customers who joined during the quarter couldn't have left yet, and counting them would make the churn rate look better than it really is.
 
-A deliberate division of labour: **Excel is the workbench** (explore and verify), **Power BI is the stage** (present to stakeholders). Each number on the dashboard was first derived in SQL and then independently reproduced in Excel before it was ever visualised.
-
-### Data modelling
-The flat `churn` table was **normalised into four linked tables** (`customers`, `services`, `billing`, `account`), carved out with `INSERT INTO … SELECT` and joined on `customer_id`. (Zip-code population was joined onto customers in Excel with `XLOOKUP`.) This wasn't strictly necessary for the numbers — it was done to demonstrate **multi-table JOINs and window functions** on a realistic schema. See `sql/03_normalise_tables.sql` and `sql/04_analysis.sql`.
+So the churn rate is 1,869 churned out of 6,589 at the start, which is 28.37%. Roughly 28 out of every 100 customers left within three months.
 
 ---
 
-## Data Cleaning (the part that matters most)
+## Data
 
-**The import that silently dropped 2,208 rows.** The first load via the MySQL Workbench Table Data Import Wizard brought in only **4,835 of 7,043 rows** — caught by reconciling the row count against the source file.
-
-The cause: the wizard typed two columns as numeric —
-- `Avg Monthly GB Download` (1,526 blank rows)
-- `Avg Monthly Long Distance Charges` (682 blank rows)
-
-— and silently rejected every row where those fields were blank, because a number column can't hold an empty value. (These blanks aren't errors: they're customers with no internet or no phone service, so the field doesn't apply to them.)
-
-**The fix:** load from a generated `INSERT` script into a table with **explicit column types where blanks map to `NULL`**, so no row is thrown away. After loading, **every row count and key column total was reconciled against the original CSV** before any analysis began — see `sql/02_reconciliation_checks.sql`.
-
-**One export quirk:** exporting the table from MySQL for Power BI wrote `NULL` values as the literal text "NULL". It didn't change any result (those rows were filtered out where it mattered), but it's why the dashboard's Internet Type slicer needed its "NULL" option removed.
-
-> *Lesson baked into the whole project: never trust a load you haven't reconciled. A query that runs without error can still be built on half the data.*
-
-**The 120 negative monthly charges.** 120 customers show a monthly charge between **−1 and −10** (tidy whole numbers). My first hypothesis was a prior-month credit/refund. It doesn't hold up: only 14 of 120 have *any* refund, the values are round numbers far below the lowest normal bill ($18.25), they aren't tied to any offer, and their churn (26.3%) and tenure look normal versus everyone else (28.4%). **Decision: keep the rows, flag them as an unexplained data quirk, don't let them drive any conclusion.** (A non-finding, tested and documented rather than ignored.)
+- 7,043 customers, 38 columns: demographics, services, contract and account details, billing, and a churn reason for those who left
+- `data/telecom_customer_churn.csv` is the original file, plus a data dictionary and a zip code population table
 
 ---
 
-## Analysis & Findings
+## Tools and approach
 
-### 1. Who leaves — Contract type is the dominant signal
+- **MySQL** to load, clean and analyse the data
+- **Excel** to check the main numbers against the original CSV, without touching anything from MySQL
+- **Power BI** to present the results on one screen
+
+I thought of Excel as the workbench (checking and exploring) and Power BI as the stage (showing it to someone else). Every number on the dashboard came out of SQL first and was reproduced in Excel before it went into a chart.
+
+I also split the flat table into four linked tables (`customers`, `services`, `billing`, `account`) so I could practise JOINs and window functions on a more realistic setup. The zip code population was joined to customers in Excel with XLOOKUP.
+
+---
+
+## Data cleaning
+
+**The import that lost 2,208 rows.** My first load through the MySQL Workbench import wizard only brought in 4,835 of the 7,043 rows. I only noticed because the row count didn't match. The wizard had set two columns (`Avg Monthly GB Download` and `Avg Monthly Long Distance Charges`) as numbers, and it quietly rejected every row where they were blank. Those blanks were customers without internet or without phone service, so the field just didn't apply to them.
+
+I fixed it by loading the data through an INSERT script into a table with proper column types, where blanks become NULL. Then I checked the row counts and column totals against the original CSV before doing any analysis (`sql/02_reconciliation_checks.sql`). Since then I check the row count after every load.
+
+**120 negative monthly charges.** Some customers have a monthly charge between -1 and -10. My first guess was that they'd overpaid the month before and got a credit. That didn't hold up: only 14 of the 120 had any refund, the amounts are tidy whole numbers well below the lowest real bill ($18.25), they're not linked to any offer, and these customers churn and stay about the same as everyone else (26.3% vs 28.4%). I kept the rows and treated them as an unexplained quirk that doesn't affect any conclusion.
+
+**NULL as text.** When I exported the table from MySQL for Power BI, the empty values came out as the word "NULL". It didn't change any results, but it's why I had to remove a "NULL" option from the Internet Type filter on the dashboard.
+
+---
+
+## What I found
+
+### 1. Contract type matters most
 
 | Contract | Churn rate |
-|----------|-----------|
-| Month-to-Month | **51.69%** |
+|---|---|
+| Month-to-Month | 51.69% |
 | One Year | 10.88% |
 | Two Year | 2.58% |
 
-Month-to-month customers churn roughly **20× the two-year rate** — the strongest single signal in the data.
+Month-to-month customers churn about 20 times more than two-year customers. Nothing else in the data comes close.
 
-### 2. …and it holds even after controlling for tenure
+### 2. It's not just because month-to-month customers are newer
 
-Churn falls steadily the longer a customer stays (0–12 months: **59.87%** → 49–72 months: **9.51%**), so tenure clearly matters. But the obvious objection is *"month-to-month customers are just newer."* The contract × tenure grid tests that directly:
+Churn does drop the longer someone stays (59.87% in the first year, down to 9.51% after four years). So my next question was whether contract only looked important because month-to-month customers tend to be newer. I split churn by contract and tenure together to check:
 
-| Contract \ Tenure | 0–12 | 13–24 | 25–48 | 49–72 |
+| Contract \ Tenure (months) | 0-12 | 13-24 | 25-48 | 49-72 |
 |---|---|---|---|---|
-| **Month-to-Month** | 68.04% | 40.52% | 36.92% | **30.07%** |
+| Month-to-Month | 68.04% | 40.52% | 36.92% | 30.07% |
 | One Year | 10.66% | 7.44% | 10.07% | 12.75% |
 | Two Year | 0.00% | 0.00% | 1.80% | 3.23% |
 
-The same grid, built independently in Excel with `COUNTIFS` and a colour scale:
+Here's the same grid in Excel:
 
 ![Excel heat map: churn rate by contract and tenure](images/excel_heatmap.png)
 
-Even at **4+ years of tenure**, month-to-month customers still churn **30%** — worse than a brand-new one-year customer (10.66%). And at the other end, not one of the 228 two-year customers in their first two years left. **Contract type beats tenure at every tenure level.** Month-to-month is Easyfone's core retention problem.
+Even after four years, month-to-month customers churn at 30%. That's higher than one-year customers in their very first year. And not one of the 228 two-year customers in their first two years left. So contract type holds up even when you compare people with the same tenure.
 
-### 3. Support services make customers "sticky" — the most actionable finding
+### 3. Support add-ons keep customers
 
-Counting how many of four sticky services a customer holds (online security, online backup, device protection, premium tech support), among internet customers:
+For internet customers, I counted how many of these four services each person had: online security, online backup, device protection and premium tech support.
 
-| Support add-ons | Churn rate |
+| Add-ons | Churn rate |
 |---|---|
-| 0 | **63.5%** |
+| 0 | 63.5% |
 | 1 | 41.6% |
 | 2 | 24.3% |
 | 3 | 12.5% |
-| 4 | **5.3%** |
+| 4 | 5.3% |
 
-A clean staircase — roughly **12× lower churn** from zero add-ons to four. Unlike contract or tenure (hard to change), **add-on adoption is a lever the business can pull** through bundling and upsell. This is the finding that turns analysis into a concrete action.
+Churn drops with every extra service. This was the most useful finding for me, because unlike contract length or tenure, it's something the company can push through bundles and upselling.
 
-### 4. The premium product churns the most
+### 4. Fiber churns the most
 
 | Internet type | Churn rate |
 |---|---|
-| Fiber Optic | **42.13%** |
+| Fiber Optic | 42.13% |
 | Cable | 27.52% |
 | DSL | 19.97% |
 | No internet | 8.41% |
 
-The surprise: Easyfone's most expensive product, fiber, churns ~2× DSL. Combined with the earlier threads, the **at-risk profile** emerges: *high-paying + fiber + month-to-month, with no add-ons.*
+I didn't expect the most expensive product to have the highest churn, about double DSL.
 
-### 5. Why they leave
+### 5. Why people leave
 
-Among the 1,869 churned customers:
+Of the 1,869 customers who left:
 
 | Reason category | Share |
 |---|---|
-| Competitor | **45.0%** |
+| Competitor | 45.00% |
 | Dissatisfaction | 17.17% |
 | Attitude | 16.80% |
 | Price | 11.29% |
 | Other | 9.74% |
 
-The useful cut here is **external vs. controllable**:
-- **External** (competitor had better devices/offers, price) — Easyfone can respond but not fully control. ~56% when competition and price are combined.
-- **Controllable** — the single specific reason *"attitude of support person"* alone accounts for **~12% (11.77%) of churners**. Easyfone **owns this entirely**. It's the fastest, cheapest lever to pull.
+I split these into what Easyfone can control and what it can't. Competitors having better devices or offers, and price, make up around 56%. The company can respond to those but can't control them. "Attitude of support person" on its own accounts for 11.77% of everyone who left, and that one is completely in Easyfone's hands.
 
-### 6. The revenue angle
+### 6. Revenue
 
-Churn isn't just a customer-count problem. Customers who stayed account for **82.5% of total revenue**. Churned customers pay a **higher average monthly bill** ($73.35 vs $61.74) but over **less than half the tenure** (17.98 vs 41.04 months) — so Easyfone loses both customer *count* and *above-average revenue per customer*. (Calculated in SQL and reproduced in Excel with `SUMIFS` and `AVERAGEIFS`.)
+Customers who stayed bring in 82.5% of total revenue. The ones who left actually paid more per month on average ($73.35 vs $61.74), but stayed less than half as long (17.98 vs 41.04 months). So Easyfone is losing some of its higher-paying customers early. I calculated this in SQL and repeated it in Excel with SUMIFS and AVERAGEIFS. Multiplying it out (1,869 customers at $73.35 a month), the customers who left were paying about $137,000 a month between them.
+
+---
+
+## The Power BI measures
+
+GitHub can't open a .pbix file, so here are the main calculations behind the dashboard. The table is the flat churn export from MySQL.
+
+```dax
+-- churned customers. the + 0 makes it show 0 instead of blank when nobody left
+Churned customers =
+CALCULATE(COUNTROWS('full table CSV(PB)'), 'full table CSV(PB)'[customer_status] = "Churned") + 0
+
+-- customers at the start of the quarter (everyone except those who joined during it)
+Customer at start =
+CALCULATE(COUNTROWS('full table CSV(PB)'), 'full table CSV(PB)'[customer_status] <> "Joined")
+
+Churn rate = DIVIDE([Churned customers], [Customer at start])
+```
+
+Two calculated columns for grouping:
+
+```dax
+Tenure Band =
+SWITCH(
+    TRUE(),
+    'full table CSV(PB)'[tenure_in_months] <= 12, "0-12",
+    'full table CSV(PB)'[tenure_in_months] <= 24, "13-24",
+    'full table CSV(PB)'[tenure_in_months] <= 48, "25-48",
+    "49-72"
+)
+
+-- how many of the 4 support services a customer has (0 to 4)
+Support Add-ons =
+  IF('full table CSV(PB)'[online_security] = "Yes", 1, 0)
++ IF('full table CSV(PB)'[online_backup] = "Yes", 1, 0)
++ IF('full table CSV(PB)'[device_protection_plan] = "Yes", 1, 0)
++ IF('full table CSV(PB)'[premium_tech_support] = "Yes", 1, 0)
+```
+
+Because the churn rate is a measure, the same formula works on every chart. It recalculates for each contract type, tenure band or add-on count, and for whichever internet type is picked in the filter.
 
 ---
 
 ## Recommendations
 
-1. **Fix customer support first.** Support attitude drives ~12% of churn and is 100% within Easyfone's control — the cheapest, fastest win. *(Root-cause hypothesis, to be tested with internal ops/training data: sales pressure crowding out problem-solving, or staff not trained to listen-analyse-act in the customer's interest.)*
-2. **Drive add-on adoption.** Bundle or discount security, tech support, backup, and device protection. Each service a customer takes is associated with a large drop in churn — a genuine, actionable retention lever.
-3. **Pilot a mid-length contract.** Test a quarterly or half-yearly plan as a cheap experiment to move month-to-month customers up the commitment ladder.
-4. **Investigate fiber and Offer E with external data.** Fiber's high churn and the toxic "Offer E" (below) both point outward — they need competitor pricing/speed and promo-cohort data this dataset doesn't contain.
+1. **Fix customer support first.** It's behind about 12% of churn and it's fully within the company's control. From my time at Telstra, my guess is that either sales targets are crowding out actual problem-solving, or staff aren't trained to properly listen and act in the customer's interest. That's a hypothesis; testing it would need internal training and performance data.
+2. **Push support add-ons.** Bundle or discount security, backup, device protection and tech support. Customers with more of them leave far less often.
+3. **Try a middle contract option.** A quarterly or six-month plan could be a cheap experiment to move month-to-month customers towards a longer commitment.
+4. **Look into fiber and Offer E with outside data.** Both need information this dataset doesn't have, like competitor pricing and how each promotion was run.
 
 ---
 
-## Caveats & Limitations
+## Limitations
 
-Keeping findings honest and separating what the data *shows* from what it only *suggests*:
-
-- **Association, not causation.** Low two-year churn could be contract lock-in **or** loyal customers self-selecting into long contracts. The same self-selection caveat applies to the add-on "stickiness" finding. These are strong associations, not proven cause.
-- **Some explanations are hypotheses, not findings.** Why fiber churns most (competition, speed/price gaps, discount-chasing deal-hoppers) cannot be tested with this dataset — it would need external competitor and pricing data. Flagged as hypotheses.
-- **The "Offer" signal is mostly a proxy.** Raw churn by offer looked like the biggest lever in the data, but offers are heavily tied to contract type (Offer A → mostly two-year, Offer E → ~90% month-to-month). *However*, **Offer E survives the control** — within month-to-month customers it still churns **74.6%** vs 25–41% for the other offers, suggesting it independently attracts churn-prone, discount-driven customers. Worth a closer look; not a clean standalone finding.
-- **One quarter.** This is a single-period snapshot, not a trend.
+- **These are associations, not proof of cause.** Two-year customers might churn less because they're locked in, or because people who were never planning to leave are the ones who sign long contracts. The same could be true of add-ons.
+- **My reasons for fiber churn are guesses.** It could be strong competition, Easyfone's fiber falling behind on speed or price, or people chasing introductory deals. This dataset can't test any of those.
+- **The offer results are mostly explained by contract type.** Churn by offer looked huge at first (Offer E 67.6%, Offer A 6.7%), but Offer A customers are mostly on two-year contracts and Offer E customers are mostly month-to-month. Even so, within month-to-month customers Offer E still churns 74.6%, compared with 25-41% for the other offers. That's worth a closer look, but it's not a clean finding on its own.
+- **It's one quarter of data**, so there's no trend over time.
 
 ---
 
-## Repository Structure
+## Files
 
 ```
 easyfone-churn-analysis/
 ├── README.md
 ├── sql/
-│   ├── 01_create_and_load.sql        # typed schema + all 7,043 rows (blanks → NULL)
-│   ├── 02_reconciliation_checks.sql  # row counts, NULL checks, control totals vs source CSV
-│   ├── 03_normalise_tables.sql       # split into 4 linked tables
-│   └── 04_analysis.sql               # the full analysis (JOINs, subqueries, window functions)
+│   ├── 01_create_and_load.sql        # table setup and all 7,043 rows
+│   ├── 02_reconciliation_checks.sql  # row counts, NULL checks, totals vs the CSV
+│   ├── 03_normalise_tables.sql       # splitting into 4 linked tables
+│   └── 04_analysis.sql               # the analysis
 ├── excel/
-│   └── telecom_customer_churn.xlsx   # independent validation + formula/pivot analysis
+│   └── telecom_customer_churn.xlsx   # checks, formula analysis, pivot and heat map
 ├── powerbi/
-│   └── easyfone_churn.pbix           # interactive dashboard
+│   └── easyfone_churn.pbix           # the dashboard
 ├── data/
 │   ├── telecom_customer_churn.csv
 │   ├── telecom_data_dictionary.csv
@@ -196,29 +221,22 @@ easyfone-churn-analysis/
     └── excel_heatmap.png
 ```
 
-## Dashboard
-
-*(Not published to the Power BI Service — open `powerbi/easyfone_churn.pbix` in Power BI Desktop for the interactive version.)*
-
-![Power BI Churn Dashboard](images/powerbi_dashboard.png)
-
-The one-screen dashboard reads top-to-bottom as a story: KPIs → **who** leaves (contract, contract × tenure) → **why** (churn reasons) → **what to do** (support-services stickiness), with an Internet Type slicer for interactivity.
+The dashboard isn't published online. To use the Internet Type filter, open `powerbi/easyfone_churn.pbix` in Power BI Desktop.
 
 ---
 
-## What this project demonstrates
+## What I used
 
-- **SQL:** typed loading, load reconciliation, normalisation into a relational schema, multi-table JOINs, subqueries, and window functions (`SUM(COUNT(*)) OVER ()` for percent-of-total; `PARTITION BY` for per-group totals).
-- **Excel:** independent validation against source, `COUNTIFS`/`SUMIFS`/`AVERAGEIFS` as GROUP BY, named ranges, `XLOOKUP` as a JOIN, PivotTables, and a conditional-formatted heat map.
-- **Power BI:** DAX measures, a calculated column, an interactive slicer, a conditional-formatted matrix, and **dashboard design judgment** — what belongs on a one-screen view and what doesn't.
-- **Analytical rigor:** reconciling every load, controlling for confounds (contract vs tenure), and separating findings from hypotheses.
+- **SQL:** loading with proper data types, checking the load against the source, splitting into linked tables, JOINs, subqueries, CASE, and window functions (`SUM(COUNT(*)) OVER ()` for percent of total)
+- **Excel:** COUNTIFS, SUMIFS and AVERAGEIFS, named ranges, XLOOKUP, PivotTable and PivotChart with a slicer, conditional formatting
+- **Power BI:** DAX measures, calculated columns, a slicer, conditional formatting, and deciding what belongs on a single page
 
 ---
 
-## Author
+## About me
 
-**Arpit Arora** — Background in commercial analysis, sales and consulting, now moving into data analytics. This project is part of that move: a full analysis built end to end, from raw data to recommendations.
+I'm Arpit Arora. My background is in commercial analysis, sales and consulting, and I'm now moving into data analytics. This project is part of that.
 
-[LinkedIn](https://www.linkedin.com/in/arpitarora25) · [GitHub](https://github.com/arpitaroraac-hub) · [Email](mailto:arpitarora.ac@gmail.com)
+[LinkedIn](https://www.linkedin.com/in/arpitarora25) | [GitHub](https://github.com/arpitaroraac-hub) | [Email](mailto:arpitarora.ac@gmail.com)
 
 *Dataset: Maven Analytics / Kaggle.*
